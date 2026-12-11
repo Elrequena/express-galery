@@ -6,6 +6,9 @@ import { FolderList } from '../media/FolderList.ts'
 import { MediaLibrary } from '../media/MediaLibrary.ts'
 
 const DEFAULT_BG = '#0b0b0e'
+const icon = (path: string) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">${path}</svg>`
+const FULLSCREEN_ICON = icon('<path d="M5 5h5v2H7v3H5zM14 5h5v5h-2V7h-3zM5 14h2v3h3v2H5zM17 14h2v5h-5v-2h3z"/>')
+const EXIT_FULLSCREEN_ICON = icon('<path d="M8 5h2v5H5V8h3zM14 5h2v3h3v2h-5zM5 14h5v5H8v-3H5zM14 14h5v2h-3v3h-2z"/>')
 
 type State = 'idle' | 'playing' | 'paused'
 
@@ -45,6 +48,10 @@ export class AppUI {
   private stop = el('button', { class: 'btn' }, 'Detener') as HTMLButtonElement
   private empty = el('div', { class: 'empty' })
   private dock!: HTMLElement
+  private loadingLabel = el('span', {})
+  private loading = el('div', { class: 'loading', role: 'status', hidden: '' }, el('span', { class: 'spinner' }), this.loadingLabel)
+  private confirmDialog = el('div', { class: 'modal', hidden: '' })
+  private pending = 0
   private openPanel: () => void = () => {}
 
   constructor(root: HTMLElement) {
@@ -57,12 +64,16 @@ export class AppUI {
     const pin = el('input', { type: 'checkbox' }) as HTMLInputElement
     const fix = el('label', { class: 'switch' }, pin, el('span', { class: 'track' }), 'Fijar')
     const gear = el('button', { class: 'btn icon', type: 'button', 'aria-label': 'Ajustes', title: 'Ajustes' }, '⚙︎')
-    bar.append(this.pick, this.info, this.play, this.stop, fix, gear)
+    bar.append(this.pick, this.info, this.play, this.stop, fix)
+    const fullscreen = this.createFullscreenToggle()
+    if (fullscreen) bar.append(fullscreen)
+    bar.append(gear)
 
     // Panel de ajustes (por ahora solo Apariencia); crecerá con más secciones.
     const color = el('input', { type: 'color', value: DEFAULT_BG }) as HTMLInputElement
     const reset = el('button', { class: 'btn', type: 'button' }, 'Restablecer')
     const pickBg = el('button', { class: 'btn', type: 'button' }, 'Elegir')
+    const clearAll = el('button', { class: 'btn danger', type: 'button' }, 'Limpiar todo')
     const pickAudio = el('button', { class: 'btn', type: 'button' }, 'Elegir')
     const vol = el('input', { type: 'range', min: '0', max: '100', step: '1', value: '50', 'aria-label': 'Volumen' }) as HTMLInputElement
     const panel = el(
@@ -88,7 +99,10 @@ export class AppUI {
       el('div', { class: 'row' }, el('label', {}, 'Imagen del equipo'), pickBg),
       el('div', { class: 'row' }, el('label', {}, 'Ajustar a'), el('span', { class: 'row-ctrl' }, this.bgFitHeight, this.bgFitWidth)),
       this.bgNote,
+      el('h2', { class: 'spaced' }, 'Datos'),
+      el('div', { class: 'row' }, el('label', {}, 'Imágenes, videos y audio'), clearAll),
     )
+    clearAll.onclick = () => this.confirmDialog.hidden = false
     const applyBg = (c: string) => {
       document.body.style.backgroundColor = c
       document.body.classList.toggle('light-bg', isLight(c))
@@ -109,19 +123,41 @@ export class AppUI {
       if (!panel.hidden && !panel.contains(t) && !gear.contains(t)) setPanel(false)
     })
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') setPanel(false)
+      if (e.key !== 'Escape') return
+      if (!this.confirmDialog.hidden) this.confirmDialog.hidden = true
+      else setPanel(false)
     })
-    root.append(stage, this.empty, dock, this.input, this.audioInput, this.bgInput)
+    const cancel = el('button', { class: 'btn', type: 'button' }, 'Cancelar')
+    const confirm = el('button', { class: 'btn danger-solid', type: 'button' }, 'Limpiar')
+    this.confirmDialog.append(
+      el(
+        'div',
+        { class: 'modal-box', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'clear-title' },
+        el('h2', { id: 'clear-title' }, '¿Limpiar todo?'),
+        el('p', {}, 'Se quitarán las carpetas, la imagen de fondo y el audio cargados, y se detendrá la animación. Esta acción no se puede deshacer.'),
+        el('div', { class: 'modal-actions' }, cancel, confirm),
+      ),
+    )
+    cancel.onclick = () => (this.confirmDialog.hidden = true)
+    this.confirmDialog.addEventListener('pointerdown', (e) => {
+      if (e.target === this.confirmDialog) this.confirmDialog.hidden = true
+    })
+    confirm.onclick = () => {
+      this.confirmDialog.hidden = true
+      this.clearEverything()
+    }
+    root.append(stage, this.empty, dock, this.loading, this.confirmDialog,this.input, this.audioInput, this.bgInput)
 
     const useAudio = async (file: File) => {
       this.audioNote.textContent = ''
-      const ok = await this.audio.setFile(file)
+      const ok = await this.withLoading(`Cargando ${file.name}…`, () => this.audio.setFile(file))
       if (!ok) this.audioNote.textContent = 'No se pudo reproducir ese audio.'
       this.render()
     }
     const useBg = async (file: File) => {
       this.bgNote.textContent = ''
-      if (!(await this.bg.setFile(file))) this.bgNote.textContent = 'No se pudo cargar esa imagen.'
+      const ok = await this.withLoading(`Cargando ${file.name}…`, () => this.bg.setFile(file))
+      if (!ok) this.bgNote.textContent = 'No se pudo cargar esa imagen.'
       this.renderBg()
     }
     pickBg.onclick = () => this.bgInput.click()
@@ -165,6 +201,15 @@ export class AppUI {
 
     pin.onchange = () => dock.classList.toggle('pinned', pin.checked)
     let hideTimer = 0
+    const reveal = () => {
+      dock.classList.add('shown')
+      clearTimeout(hideTimer)
+      hideTimer = window.setTimeout(() => {
+        dock.classList.remove('shown')
+        // A focused control (e.g. the number field) would otherwise keep the bar visible.
+        if (document.activeElement instanceof HTMLElement && dock.contains(document.activeElement)) document.activeElement.blur()
+      }, 3000)
+    }
     // Space starts / pauses / resumes. Its default action is blocked so a focused button is not also activated.
     const isTyping = (e: Event) => e.target instanceof HTMLInputElement && e.target.type === 'number'
     window.addEventListener('keyup', (e) => {
@@ -176,14 +221,17 @@ export class AppUI {
         if (!e.repeat && !this.play.disabled) this.onPlay()
       }
       if (e.key !== ' ' && e.key !== 'Enter' && e.key !== 'Escape') return
-      dock.classList.add('shown')
-      clearTimeout(hideTimer)
-      hideTimer = window.setTimeout(() => dock.classList.remove('shown'), 3000)
+      reveal()
+    })
+    // Touch has no hover: a tap anywhere shows the bar, and it hides again after a few seconds
+    // (each tap on the bar itself restarts the countdown).
+    document.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse') reveal()
     })
     this.engine = new AnimationEngine(stage, this.source)
 
     this.pick.onclick = () => this.input.click()
-    this.input.onchange = () => this.onFolder()
+    this.input.onchange = () => void this.onFolder()
     this.slider.oninput = () => {
       this.engine.displayTime = Number(this.slider.value)
       this.secs.textContent = `${this.slider.value} s`
@@ -208,15 +256,65 @@ export class AppUI {
     this.render()
   }
 
-  private onFolder() {
+  private async onFolder() {
     const files = Array.from(this.input.files ?? [])
     this.input.value = '' // allows picking the same folder again later
-    const result = this.folders.add(files)
-    if (result === 'duplicate') this.note('Esa carpeta ya está agregada.')
-    else if (result === 'empty') this.note('La carpeta está vacía.')
-    else this.note('')
-    if (result !== 'added') this.openPanel()
-    this.syncSource()
+    await this.withLoading('Leyendo carpeta…', async () => {
+      const result = this.folders.add(files)
+      if (result === 'duplicate') this.note('Esa carpeta ya está agregada.')
+      else if (result === 'empty') this.note('La carpeta está vacía.')
+      else this.note('')
+      if (result !== 'added') this.openPanel()
+      this.syncSource()
+    })
+  }
+
+  /** Header-style button; null where the Fullscreen API is unavailable (e.g. iPhone Safari). */
+  private createFullscreenToggle(): HTMLButtonElement | null {
+    if (!document.documentElement.requestFullscreen) return null
+    const button = el('button', { class: 'btn icon', type: 'button' }) as HTMLButtonElement
+    const refresh = () => {
+      const on = !!document.fullscreenElement
+      const label = on ? 'Salir de pantalla completa' : 'Pantalla completa'
+      button.innerHTML = on ? EXIT_FULLSCREEN_ICON : FULLSCREEN_ICON
+      button.title = label
+      button.setAttribute('aria-label', label)
+    }
+    button.onclick = () => {
+      const request = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
+      request.catch(() => {})
+    }
+    document.addEventListener('fullscreenchange', refresh)
+    refresh()
+    return button
+  }
+
+  /** Shows the spinner while `task` runs. Paints once first so a synchronous task cannot block it. */
+  private async withLoading<T>(label: string, task: () => T | Promise<T>): Promise<T> {
+    this.pending++
+    this.loadingLabel.textContent = label
+    this.loading.hidden = false
+    await new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)))
+    try {
+      return await task()
+    } finally {
+      if (--this.pending === 0) this.loading.hidden = true
+    }
+  }
+
+  /** Drops every loaded folder, the background image and the audio, and stops the animation. */
+  private clearEverything() {
+    this.engine.stop()
+    this.state = 'idle'
+    this.started = false
+    this.folders.clear()
+    this.audio.clear()
+    this.bg.clear()
+    this.audioNote.textContent = ''
+    this.bgNote.textContent = ''
+    this.note('')
+    this.source.setFiles([])
+    this.render()
   }
 
   private removeFolder(id: number) {

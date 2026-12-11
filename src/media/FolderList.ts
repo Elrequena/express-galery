@@ -43,6 +43,10 @@ export class FolderList {
     this.items = this.items.filter((f) => f.id !== id)
   }
 
+  clear() {
+    this.items = []
+  }
+
   /** Image files of all folders (candidates for the background picture). */
   imageFiles(): File[] {
     return this.allFiles().filter(isSupportedImage)

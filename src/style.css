@@ -1,11 +1,16 @@
 * { box-sizing: border-box; }
-html, body, #app { margin: 0; height: 100%; overflow: hidden; }
+html, body, #app { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+/* Móvil: 100dvh sigue la barra de direcciones (aparece/desaparece); 100% se queda en el viewport grande y tapa el borde. */
+@supports (height: 100dvh) {
+  html, body, #app { height: 100dvh; }
+}
 body {
   background: #0b0b0e;
   color: #d8d8de;
   font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 .stage, .stage canvas { position: fixed; inset: 0; display: block; }
+.stage { width: 100%; height: 100%; }
 .empty {
   position: fixed; inset: 0; display: grid; place-items: center;
   padding: 24px; text-align: center; color: #8a8a96; pointer-events: none;
@@ -17,7 +22,13 @@ body {
   padding: 70px 12px 20px;
   opacity: 0; transition: opacity 0.4s;
 }
-.dock:hover, .dock:has(:focus-visible),.dock.pinned, .dock.shown, .dock.always, .dock.open { opacity: 1; }
+.dock:has(:focus-visible), .dock.pinned, .dock.shown, .dock.always, .dock.open { opacity: 1; }
+/* Solo con ratón: en pantallas táctiles :hover se queda "pegado" tras un toque y la barra nunca se oculta. */
+@media (hover: hover) { .dock:hover { opacity: 1; } }
+/* Táctil: oculta, la barra no captura toques (el primer toque solo la muestra). */
+@media (hover: none) {
+  .dock:not(.shown, .pinned, .always, .open) { pointer-events: none; }
+}
 .empty h1 { margin: 0 0 8px; font-size: 28px; font-weight: 600; letter-spacing: 0.02em; color: #e8e8ee; }
 .empty p { margin: 0; }
 .bar {
@@ -116,3 +127,34 @@ select option { background: #1b1b22; color: #e8e8ee; }
 .panel::-webkit-scrollbar-thumb:hover, .folders::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.35); }
 
 .btn.on { background: #e8e8ee; color: #111; }
+.btn.icon svg { display: block; }
+
+/* Confirmación para limpiar todo. */
+.modal {
+  position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px;
+  background: rgba(0, 0, 0, 0.6);
+}
+.modal[hidden] { display: none; }
+.modal-box {
+  width: 340px; max-width: 100%; padding: 20px; border-radius: 16px;
+  background: rgba(24, 24, 30, 0.97); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.modal-box h2 { margin: 0 0 8px; font-size: 18px; color: #e8e8ee; }
+.modal-box p { margin: 0 0 18px; color: #a8a8b4; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.btn.danger { color: #ffb4a8; }
+.btn.danger-solid { background: #e5484d; color: #fff; }
+.btn.danger-solid:hover:not(:disabled) { background: #f0595e; }
+
+/* Indicador de carga: cubre el escenario sin bloquear la barra inferior. */
+.loading {
+  position: fixed; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 10px;
+  background: rgba(11, 11, 14, 0.55); color: #e8e8ee; pointer-events: none;
+}
+.loading[hidden] { display: none; }
+.spinner {
+  flex: none; width: 1.4em; height: 1.4em; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: spinner-rotate 0.7s linear infinite;
+}
+@keyframes spinner-rotate { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2s; } }

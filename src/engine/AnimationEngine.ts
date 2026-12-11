@@ -39,7 +39,9 @@ export class AnimationEngine {
 
   private createApp(): Application {
     const app = new Application({
-      resizeTo: window,
+      // The fixed stage always matches the visible area; window.innerHeight does not on mobile
+      // while the address bar slides in or out.
+      resizeTo: this.host,
       backgroundAlpha: 0,
       resolution: this.pixelRatio(),
       autoDensity: true,
